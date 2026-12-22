@@ -53,6 +53,7 @@ const STUBS = {
   "@/lib/event": `export const guideFor = () => null, inEvent = () => false, isEventStep = () => false, valueOnly = () => false, routeAll = false;`,
   "@/lib/pendingprs": `export const getPending = async () => new Map(), pendingCapped = () => new Set(), pendingError = (id) => ({ error: "proof_pending", id });`,
   "@/lib/deskoffline": `export const countHandout = async () => {}, dbDown = () => false, DEGRADED_NEXT = {}, offlineLease = () => "x", offlineScores = async (m) => m;`,
+  "@/lib/livepub": `export const livePublish = () => {};`, // the desk's live channel (lib/livepub.ts): off here
   // the merger's list of open pull requests (the caps): an empty fresh one unless a test sets prList
   "@/lib/submissions": `export const getPrList = async () => globalThis.__deskStub.prList === undefined
     ? { at: new Date().toISOString(), prs: [], queue: {} } : globalThis.__deskStub.prList;`,

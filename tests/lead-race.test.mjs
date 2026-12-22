@@ -64,6 +64,7 @@ const STUBS = {
     export const json = (b, status = 200) => new Response(JSON.stringify(b), { status }), guarded = (h) => h, bioLimit = async () => null, isBioLease = () => true, bodyText = (req) => req.text();
     export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;`,
   "@/lib/deskoffline": `export const OFFLINE_LEASE = /^offline-/, dbDown = () => false, notStored = (o, w) => ({ stored: false, what: w });`,
+  "@/lib/livepub": `export const livePublish = () => {};`, // the desk's live channel (lib/livepub.ts): off here
   "@/lib/flags": `export const BIOLOGY_ENABLED = true, PHYSICS_ENABLED = false;`,
   "@/lib/biology": `export const biologyProblem = (id) => /^example-/.test(id) ? { id, verify: "certified" } : null;`,
   "@/lib/snippet": `export const planItems = () => [];`,
