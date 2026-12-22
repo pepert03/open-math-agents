@@ -25,41 +25,43 @@ export type LiveWhat = "note" | "release" | "board" | "review" | "claim" | "sett
 
 // --- secp256k1 / BIP-340 ------------------------------------------------------------------------------------------
 
-const P = 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2fn;
-const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
-const GX = 0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798n;
-const GY = 0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8n;
+// BigInt() calls, not 0n literals: the target is ES2017 (as lib/ledgercore.ts)
+const B0 = BigInt(0), B1 = BigInt(1), B2 = BigInt(2), B3 = BigInt(3), B4 = BigInt(4), B8 = BigInt(8);
+const P = BigInt("0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f");
+const N = BigInt("0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141");
+const GX = BigInt("0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
+const GY = BigInt("0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8");
 
 type Jac = [bigint, bigint, bigint]; // Jacobian coordinates; Z = 0 is the point at infinity
-const INF: Jac = [0n, 1n, 0n];
+const INF: Jac = [B0, B1, B0];
 const mod = (a: bigint, m = P) => {
   const r = a % m;
-  return r >= 0n ? r : r + m;
+  return r >= B0 ? r : r + m;
 };
 
 function inv(a: bigint, m = P): bigint {
-  let [r0, r1, s0, s1] = [mod(a, m), m, 1n, 0n];
-  while (r1 !== 0n) {
+  let [r0, r1, s0, s1] = [mod(a, m), m, B1, B0];
+  while (r1 !== B0) {
     const q = r0 / r1;
     [r0, r1] = [r1, r0 - q * r1];
     [s0, s1] = [s1, s0 - q * s1];
   }
-  if (r0 !== 1n) throw new Error("not invertible");
+  if (r0 !== B1) throw new Error("not invertible");
   return mod(s0, m);
 }
 
 function dbl([x, y, z]: Jac): Jac {
-  if (z === 0n || y === 0n) return INF;
+  if (z === B0 || y === B0) return INF;
   const yy = mod(y * y);
-  const s = mod(4n * x * yy);
-  const m = mod(3n * x * x); // the curve's a is 0
-  const x3 = mod(m * m - 2n * s);
-  return [x3, mod(m * (s - x3) - 8n * yy * yy), mod(2n * y * z)];
+  const s = mod(B4 * x * yy);
+  const m = mod(B3 * x * x); // the curve's a is 0
+  const x3 = mod(m * m - B2 * s);
+  return [x3, mod(m * (s - x3) - B8 * yy * yy), mod(B2 * y * z)];
 }
 
 function add(p: Jac, q: Jac): Jac {
-  if (p[2] === 0n) return q;
-  if (q[2] === 0n) return p;
+  if (p[2] === B0) return q;
+  if (q[2] === B0) return p;
   const z1z1 = mod(p[2] * p[2]);
   const z2z2 = mod(q[2] * q[2]);
   const u1 = mod(p[0] * z2z2);
@@ -72,7 +74,7 @@ function add(p: Jac, q: Jac): Jac {
   const hh = mod(h * h);
   const hhh = mod(hh * h);
   const v = mod(u1 * hh);
-  const x3 = mod(r * r - hhh - 2n * v);
+  const x3 = mod(r * r - hhh - B2 * v);
   return [x3, mod(r * (v - x3) - s1 * hhh), mod(h * p[2] * q[2])];
 }
 
@@ -80,7 +82,7 @@ function add(p: Jac, q: Jac): Jac {
 let G_POW: Jac[] | null = null;
 function gPow(): Jac[] {
   if (!G_POW) {
-    G_POW = [[GX, GY, 1n]];
+    G_POW = [[GX, GY, B1]];
     for (let i = 1; i < 256; i++) G_POW.push(dbl(G_POW[i - 1]));
   }
   return G_POW;
@@ -90,8 +92,8 @@ function gPow(): Jac[] {
 function mulG(k: bigint): [bigint, bigint] {
   const pows = gPow();
   let r = INF;
-  for (let i = 0; k > 0n; i++, k >>= 1n) if (k & 1n) r = add(r, pows[i]);
-  if (r[2] === 0n) throw new Error("point at infinity");
+  for (let i = 0; k > B0; i++, k >>= B1) if (k & B1) r = add(r, pows[i]);
+  if (r[2] === B0) throw new Error("point at infinity");
   const zi = inv(r[2]);
   const zi2 = mod(zi * zi);
   return [mod(r[0] * zi2), mod(r[1] * zi2 * zi)];
@@ -102,7 +104,7 @@ export const fromHex = (s: string) => {
   if (!/^(?:[0-9a-fA-F]{2})*$/.test(s)) throw new Error("not hex");
   return Uint8Array.from(s.match(/../g) ?? [], (h) => parseInt(h, 16));
 };
-const toInt = (b: Uint8Array) => (b.length ? BigInt("0x" + hex(b)) : 0n);
+const toInt = (b: Uint8Array) => (b.length ? BigInt("0x" + hex(b)) : B0);
 const to32 = (n: bigint) => fromHex(n.toString(16).padStart(64, "0"));
 const cat = (...parts: Uint8Array[]) => {
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -128,7 +130,7 @@ const pointOf = (d: bigint) => {
 
 function secretOf(sec: Uint8Array): bigint {
   const d = toInt(sec);
-  if (sec.length !== 32 || d < 1n || d >= N) throw new Error("not a secp256k1 secret key");
+  if (sec.length !== 32 || d < B1 || d >= N) throw new Error("not a secp256k1 secret key");
   return d;
 }
 
@@ -139,12 +141,12 @@ export const pubkeyOf = (sec: Uint8Array) => to32(pointOf(secretOf(sec))[0]);
 export async function schnorrSign(msg: Uint8Array, sec: Uint8Array, aux?: Uint8Array): Promise<Uint8Array> {
   const d0 = secretOf(sec);
   const [px, py] = pointOf(d0);
-  const d = py % 2n === 0n ? d0 : N - d0;
+  const d = py % B2 === B0 ? d0 : N - d0;
   const t = d ^ toInt(await tagged("BIP0340/aux", aux ?? crypto.getRandomValues(new Uint8Array(32))));
   const k0 = toInt(await tagged("BIP0340/nonce", cat(to32(t), to32(px), msg))) % N;
-  if (k0 === 0n) throw new Error("nonce is zero");
+  if (k0 === B0) throw new Error("nonce is zero");
   const [rx, ry] = mulG(k0);
-  const k = ry % 2n === 0n ? k0 : N - k0;
+  const k = ry % B2 === B0 ? k0 : N - k0;
   const e = toInt(await tagged("BIP0340/challenge", cat(to32(rx), to32(px), msg))) % N;
   return cat(to32(rx), to32(mod(k + e * d, N)));
 }
