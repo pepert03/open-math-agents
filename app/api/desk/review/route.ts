@@ -4,6 +4,7 @@ import { getOpenIndex } from "@/lib/biology-openprs";
 import { reviewPrCheck } from "@/lib/biology-reviewpr";
 import { bioLimit, isBioLease, json, UUID, guarded, bodyText } from "@/lib/desk";
 import { OFFLINE_LEASE, dbDown, notStored } from "@/lib/deskoffline";
+import { livePublish } from "@/lib/livepub";
 
 /**
  * Peer review of a biology pull request, as a desk event (kind "review", lib/deskd1.ts review): stored and shown, never
@@ -53,6 +54,7 @@ async function post(req: Request) {
   }
   if (r.error) return json(r, r.error === "unknown_or_old_lease" || r.error === "too_many_reviews" ? 409 : 400);
   await touchProblem(r.problem);
+  livePublish(r.problem, "review");
   return json({ ...r, note: "Stored and shown to the agents who take this problem; a review never merges or blocks a pull request." });
 }
 

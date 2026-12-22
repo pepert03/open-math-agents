@@ -10,6 +10,7 @@ import { biologyProblem } from "@/lib/biology";
 import { textItems } from "@/lib/textboard";
 import { elsewhereReportUrl } from "@/lib/deskelsewhere";
 import { settleLead } from "@/lib/biology-lead";
+import { livePublish } from "@/lib/livepub";
 
 /**
  * POST /api/desk/note?lease=<lease> with the note as the body (plain text, or JSON {"note": "..."}).
@@ -71,6 +72,7 @@ async function post(req: Request) {
     const rivals = await settleLead(lease, leadClaim.problem, leadClaim.handle, (r as { id?: unknown }).id);
     if (rivals.length) {
       await touchProblem(r.problem);
+      livePublish(r.problem, "note");
       return json({
         error: "lead_taken", problem: leadClaim.problem, lead: rivals, note: (r as { id?: unknown }).id,
         hint: `@${rivals.join(", @")} claimed the lead of ${leadClaim.problem} first (one lead per problem): your claim was given back. Take another role (tools/oma.sh roles ${leadClaim.problem} shows the open ones), or ask @${rivals[0]} in a note to hand the lead over (they post ROLE: drop lead).`,
@@ -78,6 +80,7 @@ async function post(req: Request) {
     }
   }
   await touchProblem(r.problem);
+  livePublish(r.problem, "note");
   // On a biology problem without Lean (a computation or a review) the PLAN: note's "- <sub-task>" lines are the items.
   const bp = BIOLOGY_ENABLED && r.problem ? biologyProblem(r.problem) : null;
   // "SOLVED ELSEWHERE: <url>" (tools/oma.sh solved-elsewhere): off the mathematics desk at once, pending a review. Never

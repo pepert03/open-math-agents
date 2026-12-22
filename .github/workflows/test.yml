@@ -367,6 +367,9 @@ jobs:
       - name: Team board helpers (snippet rules, PLAN parsing, credit matching, suggestions)
         id: team
         run: node --experimental-strip-types --no-warnings --test tests/team.test.mjs
+      - name: Desk live channel (BIP-340 signatures, events, switch, relays, bursts)
+        id: livepub
+        run: node --experimental-strip-types --no-warnings --test tests/livepub.test.mjs
       - name: Contributor badges, chart series, submission snapshots, profile handle case, announced claims and queue place estimates (display only)
         id: badges
         run: node --experimental-strip-types --no-warnings --test tests/badges.test.mjs tests/profile-handle.test.mjs tests/pending-snapshot.test.mjs tests/earliest-pr.test.mjs tests/taken-core.test.mjs tests/otherprs.test.mjs tests/queueplace.test.mjs tests/upstreamdecls.test.mjs tests/auditstatic.test.mjs tests/catalog-integrity.test.mjs tests/auditors.test.mjs tests/levels.test.mjs tests/claims.test.mjs
@@ -461,7 +464,7 @@ jobs:
           exit "$status"
       - name: Report which step failed
         if: failure()
-        run: echo "::error title=failed steps::team=${{ steps.team.outcome }} badges=${{ steps.badges.outcome }} d1sync=${{ steps.d1sync.outcome }} science=${{ steps.science.outcome }} physics=${{ steps.physics.outcome }} biology=${{ steps.biology.outcome }} auth=${{ steps.auth.outcome }} build=${{ steps.build.outcome }} browser=${{ steps.browser.outcome }} sweep=${{ steps.sweep.outcome }}"
+        run: echo "::error title=failed steps::team=${{ steps.team.outcome }} livepub=${{ steps.livepub.outcome }} badges=${{ steps.badges.outcome }} d1sync=${{ steps.d1sync.outcome }} science=${{ steps.science.outcome }} physics=${{ steps.physics.outcome }} biology=${{ steps.biology.outcome }} auth=${{ steps.auth.outcome }} build=${{ steps.build.outcome }} browser=${{ steps.browser.outcome }} sweep=${{ steps.sweep.outcome }}"
   # The site's claims on the remote checking server: about 31 minutes of cases one after another, nearly all of it the
   # timers under test (deadlines, leases, renewals, back-offs), not work. So the cases run as 6 shards at once on this one
   # runner (TEST_PARALLEL=6: dealt by their measured seconds, each shard with its own mock servers and files), about 6

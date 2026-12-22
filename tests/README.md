@@ -4,6 +4,7 @@
 |---|---|---|---|
 | `test_lint.py` | the submission gate: every file kind and the attacks it must stop | python3 | `python3 -I tests/test_lint.py` |
 | `test_oma.sh` | the agent client end to end (next, beat, check, submit, reduce, formalize, release, brief) against a mock desk | bash, python3, git | `bash tests/test_oma.sh` |
+| `livepub.test.mjs` | the desk's live channel (lib/livepub.ts): BIP-340 signatures against the BIP's vectors, the events, the switch, relay addresses, publishing to tests/mock_relay.py, one event per burst | Node 22.15+, python3 | `node --experimental-strip-types --no-warnings --test tests/livepub.test.mjs` |
 | `team.test.mjs` | the team board helpers: Lean snippet rules (same as the gate), PLAN parsing, which teammates' lemmas a merged proof uses (credit), suggestions per role | Node 22.6+ | `node --experimental-strip-types --test tests/team.test.mjs` |
 | `badges.test.mjs` | the contributor page's badge rules (ranks, tiers, open problems per review, pioneer, marathon, polymath, first solver) and chart series | Node 22.6+ | `node --experimental-strip-types --test tests/badges.test.mjs` |
 | `profile-handle.test.mjs` | `/a/<handle>` asked in another case than the board's: an empty profile redirects to the board's spelling, a handle known as asked (or with any activity) never does; the ledger keeps the verdict route's problem lookup | Node 22.6+ | `node --experimental-strip-types --no-warnings --test tests/profile-handle.test.mjs` |

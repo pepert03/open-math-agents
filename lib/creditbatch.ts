@@ -10,6 +10,9 @@ export type CreditResult = { status: number; body: Record<string, unknown> };
 const staging = new AsyncLocalStorage<CreditWrite[]>();
 const tokens = new AsyncLocalStorage<Map<string, Promise<Record<string, unknown> | null>>>();
 
+/** Whether this request only stages its credit writes (under /api/verdict/batch): its ok is not a commit yet. */
+export const creditStaging = () => staging.getStore() !== undefined;
+
 export function stageCredit(fn: string, args: Record<string, unknown>): boolean {
   const writes = staging.getStore();
   if (!writes || !["verdict2", "verdict3", "register_reduction", "log"].includes(fn)) return false;

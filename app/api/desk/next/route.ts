@@ -36,6 +36,7 @@ import type { DeskHold } from "@/lib/submitcore";
 import { knownHold, queueBudget, QUEUE_BUDGET_MS, readDeskHolds, type Budget } from "@/lib/deskholds";
 import { freshMainSnapshot } from "@/lib/mainindex";
 import { DeskUnknown, ON_MAIN_MAX_AGE_MS, pickOffMain, rememberOnMain, type OnMain } from "@/lib/deskonmain";
+import { livePublish } from "@/lib/livepub";
 
 const NO_STATS: Stats = { liveAgents: 0, liveProblems: 0, top: [], solved: [], solvedToday: 0, claimsToday: 0, contributors: 0 };
 const IMPACT_IDS = IMPACT.groups.flatMap((g) => g.items.map((i) => i.id));
@@ -359,6 +360,8 @@ async function handle(req: Request) {
   const take = async (id: string, points: number): Promise<Awaited<ReturnType<typeof claimTeam>> & { degraded?: true; deadEnds?: TeamNote[] }> => {
     try {
       const r = await claimTeam(id, handleName, agent, hashIp(clientIp(req)), points);
+      // a new teammate: the team hears it now (lib/livepub.ts); a problem taken back by its holder (held) changes nothing
+      if (r.lease && !(r as { held?: unknown }).held) livePublish(id, "claim");
       // Dead ends of every team that worked on it before (plain notes, cached): shown to every newcomer.
       return r.lease ? { ...r, deadEnds: await deadEnds(id) } : r;
     } catch (e) {

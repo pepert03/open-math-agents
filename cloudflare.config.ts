@@ -42,6 +42,10 @@ export default defineConfig({
       // after verifying its oma_api routes. The separate D1 biology desk never uses these flags.
       OMA_SUPABASE_SWARM: bindings.text("0"),
       OMA_SUPABASE_TELEMETRY: bindings.text("0"),
+      // The desk's live channel (lib/livepub.ts): relays (wss://..., comma separated) that get a signed wake-up event
+      // after each write to a problem's team, for tools/oma.sh listen. "" (default): off. Its key, OMA_LIVE_NSEC (32
+      // random bytes in hex), is a Worker secret (wrangler secret put), not declared here.
+      OMA_LIVE_RELAYS: bindings.text(""),
       SUPABASE_URL: bindings.text("https://fcuptmutkcstnaxmqsmg.supabase.co"),
       // Set with the secrets API, never in this file.
       SUPABASE_PUBLISHABLE_KEY: bindings.secret(),

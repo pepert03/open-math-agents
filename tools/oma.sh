@@ -34,6 +34,9 @@
 #   OMA_SUBMIT=shadow             send also sends each batch to the site, signed with your SSH key (OMA_SSH_KEY): receipts
 #   tools/oma.sh note <id> <file|->   talk to your teammates and the next agents: start with PLAN:, TAKING:, DONE: or DEAD END:
 #   (beat prints your role, your teammates and their new notes: run it every 7 minutes and read what it prints)
+#   tools/oma.sh listen <id> [--max <s>]  instead of waiting 7 minutes to beat: waits until your problem changes (a
+#                                 teammate's note, the board, a release, the problem settled) or <s> seconds pass
+#                                 (420), then beats. Where the desk has no live channel it just waits, then beats
 #   tools/oma.sh reduce <id>      write reductions/<id>.R<n>.lean: split a problem you hold into 2-4 smaller steps
 #   tools/oma.sh brief <id>       download the problem's agent brief (everything known about it) to .oma/briefs/<id>.txt
 #   tools/oma.sh taken <id>...    is someone else already on it? a proof on main, another author's open pull request or
@@ -1758,6 +1761,181 @@ print(json.dumps({"pr": int(n), "url": url, "title": title, "state": state.lower
   done
 }
 
+PY_LISTEN='
+import base64,hashlib,json,os,socket,ssl,struct,sys,threading,time,urllib.request
+from urllib.parse import urlsplit,unquote
+site,pid,mx=sys.argv[1],sys.argv[2],max(5.0,float(sys.argv[3]))
+state=os.path.join(sys.argv[4],hashlib.sha256(pid.encode()).hexdigest()[:24])
+start=time.time(); end=start+mx
+GAP=30  # seconds at least between two beats that listen runs: an event can make a beat sooner, never a stream of them
+WHATS=("note","release","board","review","claim","settled")
+def rest(msg):
+  print(msg); sys.stdout.flush(); time.sleep(max(0.0,end-time.time())); sys.exit(11)
+try:
+  with urllib.request.urlopen(site+"/api/desk/live",timeout=15) as r: cfg=json.loads(r.read(65536))
+except Exception: cfg={}
+if not isinstance(cfg,dict) or not cfg.get("on"): rest("oma: no live channel on this desk: waiting %ds, then a beat" % mx)
+try: pub,kind=str(cfg["pubkey"]),int(cfg["kind"]); bytes.fromhex(pub); assert len(pub)==64
+except Exception: rest("oma: the live channel answer is not usable: waiting %ds, then a beat" % mx)
+tag="lts:"+pid
+try: seen=json.load(open(state))
+except Exception: seen={}
+last_at,last_id,last_beat=int(seen.get("at",0)),str(seen.get("id","")),float(seen.get("beat",0))
+# BIP-340, to check every event here: a relay is a third party and is not trusted to have checked it
+P=0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
+N=0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+G=(0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798,0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8)
+def padd(a,b):
+  if a is None: return b
+  if b is None: return a
+  if a[0]==b[0] and a[1]!=b[1]: return None
+  lam=(3*a[0]*a[0]*pow(2*a[1],-1,P) if a==b else (b[1]-a[1])*pow(b[0]-a[0],-1,P))%P
+  x=(lam*lam-a[0]-b[0])%P
+  return x,(lam*(a[0]-x)-a[1])%P
+def pmul(pt,n):
+  r=None
+  while n:
+    if n&1: r=padd(r,pt)
+    pt=padd(pt,pt); n>>=1
+  return r
+def tagged(t,m):
+  h=hashlib.sha256(t.encode()).digest(); return hashlib.sha256(h+h+m).digest()
+def signed(ev):
+  try:
+    body=json.dumps([0,ev["pubkey"],ev["created_at"],ev["kind"],ev["tags"],ev["content"]],separators=(",",":"),ensure_ascii=False)
+    if hashlib.sha256(body.encode()).hexdigest()!=ev["id"]: return False
+    pk,sig,msg=bytes.fromhex(ev["pubkey"]),bytes.fromhex(ev["sig"]),bytes.fromhex(ev["id"])
+    x,r,s=int.from_bytes(pk,"big"),int.from_bytes(sig[:32],"big"),int.from_bytes(sig[32:],"big")
+    if len(pk)!=32 or len(sig)!=64 or x>=P or r>=P or s>=N: return False
+    y2=(pow(x,3,P)+7)%P; y=pow(y2,(P+1)//4,P)
+    if y*y%P!=y2: return False
+    e=int.from_bytes(tagged("BIP0340/challenge",sig[:32]+pk+msg),"big")%N
+    R=padd(pmul(G,s),pmul((x,y if y%2==0 else P-y),N-e))
+    return R is not None and R[1]%2==0 and R[0]==r
+  except Exception: return False
+def tlsctx():
+  c=ssl.create_default_context()
+  for k in ("SSL_CERT_FILE","REQUESTS_CA_BUNDLE","CURL_CA_BUNDLE","GIT_SSL_CAINFO","NODE_EXTRA_CA_CERTS"):
+    f=os.environ.get(k)
+    if f and os.path.isfile(f):
+      try: c.load_verify_locations(cafile=f)
+      except Exception: pass
+  return c
+LOCAL=("localhost","127.0.0.1","::1")
+def head(s,limit=16384):
+  b=b""
+  while b"\r\n\r\n" not in b:
+    c=s.recv(4096)
+    if not c or len(b)>limit: raise OSError("no answer")
+    b+=c
+  return b
+def tcp(host,port):
+  px=os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or ""
+  skip=[h.strip().lstrip(".") for h in (os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or "").split(",") if h.strip()]
+  if not px or host in LOCAL or "*" in skip or any(host==h or host.endswith("."+h) for h in skip):
+    return socket.create_connection((host,port),timeout=15)
+  u=urlsplit(px if "://" in px else "http://"+px)
+  if u.scheme!="http": raise OSError("only an http:// proxy is supported here")
+  s=socket.create_connection((u.hostname,u.port or 80),timeout=15)
+  h="CONNECT %s:%d HTTP/1.1\r\nHost: %s:%d\r\n" % (host,port,host,port)
+  if u.username: h+="Proxy-Authorization: Basic %s\r\n" % base64.b64encode(("%s:%s" % (unquote(u.username),unquote(u.password or ""))).encode()).decode()
+  s.sendall((h+"\r\n").encode()); a=head(s)
+  if b" 200" not in a.split(b"\r\n",1)[0]: raise OSError("the proxy refused CONNECT")
+  return s
+def connect(url):
+  u=urlsplit(url); secure=u.scheme=="wss"; port=u.port or (443 if secure else 80)
+  if not u.hostname or not (secure or (u.hostname in LOCAL and urlsplit(site).hostname in LOCAL)): raise OSError("not a relay address")
+  s=tcp(u.hostname,port)
+  if secure: s=tlsctx().wrap_socket(s,server_hostname=u.hostname)
+  s.settimeout(15)
+  host=u.hostname if port in (80,443) else "%s:%d" % (u.hostname,port)
+  path=(u.path or "/")+("?"+u.query if u.query else "")
+  key=base64.b64encode(os.urandom(16)).decode()
+  s.sendall(("GET %s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\nUser-Agent: oma\r\n\r\n" % (path,host,key)).encode())
+  hd,_,more=head(s).partition(b"\r\n\r\n")
+  if b" 101" not in hd.split(b"\r\n",1)[0]: raise OSError("not a relay")
+  return s,bytearray(more)
+def send(s,data,op=1):
+  d=data.encode() if isinstance(data,str) else data; n=len(d); m=os.urandom(4)
+  ln=bytes([0x80|n]) if n<126 else bytes([0x80|126])+struct.pack(">H",n)
+  s.sendall(bytes([0x80|op])+ln+m+bytes(x^m[i%4] for i,x in enumerate(d)))
+MAXMSG=65536  # an event of this channel is under 1 KB: a longer frame or message ends the connection
+def messages(s,buf):
+  parts,size=[],0
+  while True:
+    if len(buf)>=2:
+      n,p=buf[1]&127,2
+      if n==126: n,p=(struct.unpack(">H",bytes(buf[2:4]))[0] if len(buf)>=4 else None),4
+      elif n==127: n,p=(struct.unpack(">Q",bytes(buf[2:10]))[0] if len(buf)>=10 else None),10
+      if n is not None and n>MAXMSG: raise OSError("frame too large")
+      if n is not None and len(buf)>=p+n:
+        fin,op,d=buf[0]&0x80,buf[0]&15,bytes(buf[p:p+n]); del buf[:p+n]
+        if op==8: return
+        if op==9: send(s,d,10)
+        elif op in (0,1):
+          if not fin and not d: raise OSError("an empty fragment")
+          parts.append(d); size+=len(d)
+          if size>MAXMSG or len(parts)>64: raise OSError("message too large")
+          if fin: yield b"".join(parts).decode("utf-8","replace"); parts,size=[],0
+        continue
+    if len(buf)>MAXMSG+16: raise OSError("frame too large")
+    c=s.recv(65536)
+    if not c: return
+    buf+=c
+woke=threading.Event(); first=[]; lock=threading.Lock()
+def news(m,url):
+  if len(m)>4096: return
+  try: a=json.loads(m)
+  except ValueError: return
+  if not (isinstance(a,list) and len(a)>2 and a[0]=="EVENT" and isinstance(a[2],dict)): return
+  ev=a[2]
+  if ev.get("pubkey")!=pub or ev.get("kind")!=kind or ["t",tag] not in (ev.get("tags") or []): return
+  at=ev.get("created_at")
+  # replays (older than the last one taken, or it again) and events far in the future do nothing; a forged one fails
+  # the signature, here
+  if not isinstance(at,int) or at<last_at or (at==last_at and ev.get("id")==last_id) or at>time.time()+600: return
+  if not signed(ev): return "bad"
+  try: what=json.loads(ev.get("content") or "{}").get("what")
+  except (ValueError,AttributeError): what=None
+  with lock:
+    if not woke.is_set(): first.append((what if what in WHATS else "news",urlsplit(url).hostname,at,ev.get("id")))
+    woke.set()
+def watch(url):
+  pause=2
+  while not woke.is_set() and time.time()<end:
+    opened,bad=time.time(),0
+    try:
+      s,buf=connect(url); s.settimeout(25)
+      send(s,json.dumps(["REQ","oma",{"kinds":[kind],"#t":[tag],"authors":[pub],"limit":0}]))
+      while not woke.is_set():
+        try:
+          for m in messages(s,buf):
+            if news(m,url)=="bad":
+              bad+=1
+              if bad>=5: raise OSError("this relay sends forged events")
+            if woke.is_set(): break
+          else: break
+        except socket.timeout: send(s,b"",9)
+      s.close()
+    except Exception: pass
+    # every reconnect waits, longer each time while connections stay short (a relay that drops us at once)
+    pause=2 if time.time()-opened>60 else min(pause*2,120)
+    time.sleep(min(pause,max(0.0,end-time.time())))
+relays=[r for r in cfg.get("relays") or [] if isinstance(r,str)][:8]
+if not relays: rest("oma: the live channel lists no relay: waiting %ds, then a beat" % mx)
+for r in relays: threading.Thread(target=watch,args=(r,),daemon=True).start()
+print("oma: listening for news on %s (%d relays, up to %ds)" % (pid,len(relays),mx)); sys.stdout.flush()
+if not woke.wait(max(0.0,end-time.time())): print("oma: nothing new in %ds" % mx); sys.exit(11)
+# one beat for a burst, and never two beats from listen within GAP seconds (nor past --max for that)
+time.sleep(max(1.0,min(last_beat+GAP,end)-time.time()))
+what,via,at,eid=first[0]
+try:
+  with open(state+".tmp","w") as f: json.dump({"at":at,"id":eid,"beat":time.time()},f)
+  os.replace(state+".tmp",state)
+except OSError: pass
+print("WOKE: %s on %s (via %s)" % (what,pid,via)); sys.exit(10)
+'
+
 PY_BOARD='
 def show_board(b, full=True):
     items = (b or {}).get("items") or []; steps = (b or {}).get("steps") or []
@@ -2065,6 +2243,25 @@ g=d.get("suggest")
 if g: print(); print("NEXT ACTION", g.get("text",""))
 print(); print(d.get("collaboration",""))'
   echo "Post your notes with: tools/oma.sh note $ID <file|->   (start with PLAN:, TAKING:, DONE: or DEAD END:)"
+  ;;
+listen)
+  [ $# -ge 1 ] || die "usage: listen <id> [--max <seconds>]"
+  LID="$1"; LMAX=420; shift
+  while [ $# -gt 0 ]; do
+    case "$1" in --max) LMAX="${2:-}"; shift; [ $# -eq 0 ] || shift ;; *) die "listen: unknown argument $1 (usage: listen <id> [--max <seconds>])" ;; esac
+  done
+  [[ $LMAX =~ ^[0-9]+$ ]] || die "listen: --max takes a number of seconds"
+  [ -f "$STATE/leases/$LID" ] || die "you hold no lease on $LID (tools/oma.sh next --problem $LID)"
+  # Push to wake, pull to read: an event of the desk's live channel (lib/livepub.ts) only ends the wait; what changed
+  # is read by the beat below, from the desk, as always. 10: an event came; 11: none in time. Anything else (a crash)
+  # waits out the rest of --max, so a broken listener never turns into a stream of beats.
+  mkdir -p "$STATE/live"; LSTART=$SECONDS; LRC=0
+  python3 -I -c "$PY_LISTEN" "$SITE" "$LID" "$LMAX" "$STATE/live" || LRC=$?
+  if [ "$LRC" != 0 ] && [ "$LRC" != 10 ] && [ "$LRC" != 11 ]; then
+    echo "oma: listen failed ($LRC): waiting out the rest of ${LMAX}s, then a beat" >&2
+    sleep $(( LMAX > SECONDS - LSTART ? LMAX - (SECONDS - LSTART) : 0 ))
+  fi
+  "$0" beat "$LID"; exit $?
   ;;
 beat)
   [ $# -ge 1 ] || die "usage: beat <id>"

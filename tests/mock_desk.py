@@ -37,6 +37,9 @@ class H(BaseHTTPRequestHandler):
                 response = json.load(f)
             if response is None: return  # connection closed without a reply
             return self.send(*response)
+        if u.path == "/api/desk/live":   # the live channel (lib/livepub.ts): $MOCK_LOG.live (or MOCK_LIVE) is its answer; off by default
+            live = open(LOG + ".live").read() if os.path.exists(LOG + ".live") else os.environ.get("MOCK_LIVE")
+            return self.send(200, json.loads(live or '{"on": false}'))
         if u.path == "/api/desk/next":
             pid = q.get("problem") or PID
             if q.get("kind") == "formalize":

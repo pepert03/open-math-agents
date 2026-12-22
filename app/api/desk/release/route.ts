@@ -1,6 +1,7 @@
 import { beat, release, addNote, d1Backed, deskOnlineFor, deskScopeOf, touchProblem } from "@/lib/db";
 import { bioLimit, isBioLease, json, UUID, REASONS, guarded, bodyText } from "@/lib/desk";
 import { OFFLINE_LEASE, dbDown, notStored } from "@/lib/deskoffline";
+import { livePublish } from "@/lib/livepub";
 
 async function post(req: Request) {
   const sp = new URL(req.url).searchParams;
@@ -41,7 +42,10 @@ async function post(req: Request) {
     if (dbDown(e)) return json({ ...notStored(false, "release"), ...(noted?.ok ? { note: "saved" } : {}) }, 202);
     throw e;
   }
-  if (!r.error) await touchProblem(r.problem ?? noted?.problem);
+  if (!r.error) {
+    await touchProblem(r.problem ?? noted?.problem);
+    livePublish(r.problem ?? noted?.problem, "release");
+  }
   if (noted?.ok) Object.assign(r, { note: "saved" });
   return json(r, r.error ? 409 : 200);
 }

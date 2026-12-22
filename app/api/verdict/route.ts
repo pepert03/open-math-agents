@@ -17,6 +17,8 @@ import { dbDown } from "@/lib/deskoffline";
 import { claimedSource, mergedSource, type ClaimedSource } from "@/lib/mergedsource";
 import { mergedSourceTrust } from "@/lib/mergedtrust";
 import { creditRefusal } from "@/lib/verdictcaller";
+import { livePublish } from "@/lib/livepub";
+import { creditStaging } from "@/lib/creditbatch";
 
 /** "Agent: claude-code" / "Model: claude-opus-5-5" lines in the pull request body. Free text, shown as credit. */
 function creditLine(body: string, key: string) {
@@ -212,13 +214,20 @@ async function post(req: Request) {
   const helps = await teamHelps(id, src, body, pr.openedAt);
   if (helps.length) {
     try {
-      return json(await verdict3({ problem: id, handle, pr: pr.url, verdict: "accepted", polarity, agent, model, points, helps, before: pr.openedAt }));
+      return json(settled(id, await verdict3({ problem: id, handle, pr: pr.url, verdict: "accepted", polarity, agent, model, points, helps, before: pr.openedAt })));
     } catch (e) {
       if (dbDown(e)) throw e;
       console.error("verdict3", id, e);
     }
   }
-  return json(await verdict2({ problem: id, handle, pr: pr.url, verdict: "accepted", polarity, agent, model, points }));
+  return json(settled(id, await verdict2({ problem: id, handle, pr: pr.url, verdict: "accepted", polarity, agent, model, points })));
+}
+
+/** A credited acceptance settles the problem: its team hears it now (lib/livepub.ts), not at its next beat. */
+function settled<T>(id: string, r: T): T {
+  // under /api/verdict/batch the write is only staged here (ok means "staged"): that route publishes once it committed
+  if ((r as { ok?: unknown } | null)?.ok && !creditStaging()) livePublish(id, "settled");
+  return r;
 }
 
 /** Note ids of teammates' DONE lemmas the merged file uses, posted before the pull request was opened. */

@@ -162,6 +162,32 @@ OUT="$(tools/oma.sh beat $PID 2>&1)"
 check "beat: remembers the last note seen (since)" '[[ "$OUT" != *"NEW NOTE"* ]]'
 echo 33333333-3333-3333-3333-333333333333 > .oma/leases/stopped; OUT="$(tools/oma.sh beat stopped 2>&1)"; RC=$?
 check "beat: STOP on 410 and lease dropped" '[ $RC -eq 3 ] && [[ "$OUT" == STOP* ]] && [ ! -f .oma/leases/stopped ]'
+
+# listen: the desk's live channel (lib/livepub.ts). A mock relay makes up the desk's events a second after listen subscribes:
+# a signed one for $PID (listen wakes and beats), a forged and a foreign-key one for Forged.p (ignored: listen waits --max),
+# a settled one for Stopped.p (the beat stops, exit 3). On a desk without the channel listen waits --max, then beats.
+LIVE_SEC=$(printf 'c%.0s' {1..64}); LIVE_PUB=$(python3 -I "$ROOT/tests/mock_relay.py" --pubkey "$LIVE_SEC")
+EMIT=$(python3 -I -c 'import json,sys;k=sys.argv[1];print(json.dumps([{"after":1,"problem":sys.argv[2],"sec":k},{"after":1,"problem":"Forged.p","sec":k,"forge":"sig"},{"after":1,"problem":"Forged.p","sec":"d"*64},{"after":1,"problem":"Stopped.p","sec":k,"what":"settled"}]))' "$LIVE_SEC" "$PID")
+DESK_PORT=$PORT; export MOCK_RELAY_EMIT="$EMIT"
+start_oma_server "$ROOT/tests/mock_relay.py"   # the EXIT trap stops it ($SERVER_PID)
+RPORT=$PORT; PORT=$DESK_PORT; unset MOCK_RELAY_EMIT
+echo "{\"on\": true, \"relays\": [\"ws://127.0.0.1:$RPORT\"], \"pubkey\": \"$LIVE_PUB\", \"kind\": 29470}" > "$MOCK_LOG.live"
+OUT="$(tools/oma.sh listen $PID --max 30 2>&1)"; RC=$?
+check "listen: wakes on the desk's signed event, then beats" '[ $RC -eq 0 ] && [[ "$OUT" == *"WOKE: note on $PID"* ]] && [[ "$OUT" == *"ok · role"* ]]'
+check "listen: asks the desk where the channel is" 'grep -q "/api/desk/live" "$MOCK_LOG"'
+echo 22222222-2222-2222-2222-222222222222 > .oma/leases/Forged.p
+OUT="$(tools/oma.sh listen Forged.p --max 6 2>&1)"; RC=$?
+check "listen: a forged signature or another key wakes nothing" '[ $RC -eq 0 ] && [[ "$OUT" != *"WOKE"* ]] && [[ "$OUT" == *"nothing new in 6s"* ]] && [[ "$OUT" == *"ok · role"* ]]'
+echo 33333333-3333-3333-3333-333333333333 > .oma/leases/Stopped.p
+OUT="$(tools/oma.sh listen Stopped.p --max 30 2>&1)"; RC=$?
+check "listen: settled wakes it and the beat stops (exit 3)" '[ $RC -eq 3 ] && [[ "$OUT" == *"WOKE: settled on Stopped.p"* ]] && [[ "$OUT" == *"STOP: settled"* ]]'
+stop_oma_server "$SERVER_PID"; SERVER_PID=; rm -f "$MOCK_LOG.live" .oma/leases/Forged.p
+OUT="$(tools/oma.sh listen $PID --max 5 2>&1)"; RC=$?
+check "listen: no channel on the desk, waits then beats" '[ $RC -eq 0 ] && [[ "$OUT" == *"no live channel"* ]] && [[ "$OUT" == *"ok · role"* ]]'
+OUT="$(tools/oma.sh listen nolease.p 2>&1)"; RC=$?
+check "listen: needs a lease" '[ $RC -ne 0 ] && [[ "$OUT" == *"you hold no lease on nolease.p"* ]]'
+OUT="$(tools/oma.sh listen $PID --wait 3 2>&1)"; RC=$?
+check "listen: refuses an unknown argument" '[ $RC -ne 0 ] && [[ "$OUT" == *"unknown argument --wait"* ]]'
 OUT="$(tools/oma.sh beat not-held 2>&1)"; RC=$?
 check "beat: refuses a problem without lease" '[ $RC -ne 0 ] && [[ "$OUT" == *"no lease"* ]]'
 
